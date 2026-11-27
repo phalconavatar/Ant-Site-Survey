@@ -1,0 +1,11 @@
+{
+  "name": "Stick Survey",
+  "short_name": "Stick Survey",
+  "description": "ANT+ heat map and best-stick finder for the training center",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f3ef",
+  "theme_color": "#1d1d1b",
+  "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}]
+}

@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1d1d1b">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Stick Survey</title>
+<style>
+:root{--bg:#f4f3ef;--card:#fff;--ink:#1d1d1b;--mute:#6b6a66;--line:#e2e0da;--acc:#1f5fbf;--stick:#1f5fbf;--pt:#555;--ok:#2f8a4a;--bad:#c0392b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);overflow-x:clip}
+.top{position:sticky;top:0;z-index:5}
+header{background:var(--ink);color:#fff;padding:10px 14px;display:flex;align-items:center;gap:8px}
+header h1{font-size:16px;margin:0;flex:1;white-space:nowrap}
+.pill{font-size:12px;padding:3px 9px;border-radius:99px;background:#444;white-space:nowrap}
+.pill.on{background:var(--ok)}.pill.demo{background:#8a5a00}
+nav{display:flex;background:var(--card);border-bottom:1px solid var(--line)}
+nav button{flex:1;border:0;background:none;padding:13px 4px;font:inherit;font-weight:600;color:var(--mute);border-bottom:3px solid transparent}
+nav button.active{color:var(--ink);border-bottom-color:var(--acc)}
+main{max-width:780px;margin:0 auto;padding:12px 12px 90px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.card h2{font-size:16px;margin:0 0 8px}
+.mute{color:var(--mute);font-size:13.5px}
+.b{font:inherit;font-weight:600;border:1px solid var(--line);background:#fff;border-radius:9px;padding:10px 14px;min-height:44px;cursor:pointer;color:var(--ink)}
+.b.p{background:var(--acc);border-color:var(--acc);color:#fff}
+.b.r{background:#fff;border-color:#e3b3ab;color:var(--bad)}
+.b.sm{min-height:36px;padding:6px 10px;font-size:14px}
+.b:disabled{opacity:.45}
+header .b{min-height:34px;padding:5px 11px;font-size:13px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+svg.map{width:100%;height:auto;display:block;background:#fbfaf7;border:1px solid var(--line);border-radius:10px;touch-action:manipulation}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:12.5px;color:var(--mute);font-weight:600}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+input,select{font:inherit;font-size:16px;padding:8px;border:1px solid var(--line);border-radius:8px;background:#fff;max-width:100%}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.bar>div{height:100%;background:var(--acc);transition:width .3s}
+.note{background:#fff7e0;border:1px solid #f0dca0;border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+.note.err{background:#fdecea;border-color:#f3b8b0}
+.hidden{display:none}
+.big{font-size:34px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;border:1px solid var(--line);background:#fff;border-radius:99px;padding:7px 12px;font:inherit;font-size:14px;font-weight:600;color:var(--mute)}
+.chips button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.dock .in{max-width:780px;margin:0 auto}
+.swatch{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+details summary{cursor:pointer;font-weight:600;padding:4px 0}
+</style>
+</head>
+<body>
+<div class="top">
+<header>
+  <h1>Stick Survey</h1>
+  <span id="status" class="pill">No stick</span>
+  <button class="b" id="btnConnect">Connect</button>
+</header>
+<nav>
+  <button data-tab="map" class="active">Heat map</button>
+  <button data-tab="trainers">Trainers</button>
+  <button data-tab="setup">Setup</button>
+</nav>
+</div>
+<main>
+  <div id="msg"></div>
+  <section id="tab-map"></section>
+  <section id="tab-trainers" class="hidden"></section>
+  <section id="tab-setup" class="hidden"></section>
+</main>
+<div class="dock hidden" id="dock"><div class="in" id="dockIn"></div></div>
+<script>
+"use strict";{
+// ================================================================ ANT ====
+const KEY=[0xB9,0xA5,0x21,0xFB,0xBD,0x72,0xC3,0x45],FREQ=57;
+const TYPES={0x78:["Heart rate",8070],0x0B:["Power",8182],0x11:["Trainer",8192],0x79:["Spd/cad",8086],0x7A:["Cadence",8102],0x7B:["Speed",8118]};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let TS=1;const nowS=()=>performance.now()/1000*TS;
+function frame(id,p){const f=[0xA4,p.length,id,...p];let c=0;for(const b of f)c^=b;f.push(c);return new Uint8Array(f);}
+function parse(buf){const out=[];for(;;){const i=buf.indexOf(0xA4);if(i<0){buf.length=0;return out;}if(i)buf.splice(0,i);if(buf.length<2)return out;const n=buf[1];if(n>40){buf.shift();continue;}const t=n+4;if(buf.length<t)return out;let c=0;for(let k=0;k<t-1;k++)c^=buf[k];if(c!==buf[t-1]){buf.shift();continue;}out.push([buf[2],buf.slice(3,t-1)]);buf.splice(0,t);}}
+function decodeRx(p){if(p.length<10)return null;const data=p.slice(1,9),flag=p[9],ext=p.slice(10);let i=0;const r={data,id:null,type:null,rssi:null};
+  if(flag&0x80){if(ext.length<4)return null;r.id=ext[0]|(ext[1]<<8)|((ext[3]&0xF0)<<12);r.type=ext[2]&0x7F;i=4;}
+  if((flag&0x40)&&ext.length>=i+3){const v=ext[i+1];r.rssi=v>127?v-256:v;}return r;}
+function liveVal(t,d){const pg=d[0]&0x7F;
+  if(t===0x78)return d[7]+" bpm";if(t===0x0B&&pg===0x10)return (d[6]|d[7]<<8)+" W";
+  if(t===0x11&&pg===0x19)return (d[5]|(d[6]&15)<<8)+" W";if(t===0x11&&pg===0x10)return ((d[4]|d[5]<<8)/1000*2.23694).toFixed(1)+" mph";return null;}
+
+class Radio{
+  constructor(){this.buf=[];this.waiters=[];this.onRx=null;this.open=false;this.rssi=false;}
+  feed(bytes){for(const b of bytes)this.buf.push(b);for(const [id,p] of parse(this.buf))this.dispatch(id,p);}
+  dispatch(id,p){
+    if(id===0x40&&p.length>=3&&p[1]!==0x01){const i=this.waiters.findIndex(w=>w.msg===p[1]);if(i>=0)this.waiters.splice(i,1)[0].res(p[2]);return;}
+    if(id===0x6F){const i=this.waiters.findIndex(w=>w.msg===0x6F);if(i>=0)this.waiters.splice(i,1)[0].res(0);return;}
+    if((id===0x4E||id===0x4F)&&this.onRx){const r=decodeRx(p);if(r&&r.id!=null)this.onRx(r);}}
+  wait(msg,ms){return new Promise(res=>{const w={msg,res};this.waiters.push(w);setTimeout(()=>{const i=this.waiters.indexOf(w);if(i>=0){this.waiters.splice(i,1);res(null);}},ms);});}
+  async cmd(id,p,ms=1000){const pr=this.wait(id,ms);await this.write(id,p);return pr;}
+  async startScan(){
+    const pr=this.wait(0x6F,2000);await this.write(0x4A,[0]);await pr;await sleep(150);
+    for(const [id,p,what] of [[0x46,[0,...KEY],"set network key"],[0x42,[0,0,0],"assign channel"],[0x51,[0,0,0,0,0],"set channel ID"],[0x45,[0,FREQ],"set frequency"]]){
+      const c=await this.cmd(id,p);if(c!==0)throw new Error(`Stick refused "${what}" (${c})`);}
+    this.rssi=(await this.cmd(0x6E,[0,0xC0]))===0;
+    if(!this.rssi&&(await this.cmd(0x6E,[0,0x80]))!==0&&(await this.cmd(0x66,[0,1]))!==0)throw new Error("Stick won't report device IDs");
+    if((await this.cmd(0x5B,[0]))!==0)throw new Error("Stick refused continuous scan mode (needs an ANT USB2 or USB-m stick)");}
+}
+class UsbRadio extends Radio{
+  async connect(){
+    const dev=await navigator.usb.requestDevice({filters:[{vendorId:0x0FCF}]});
+    await dev.open();if(!dev.configuration)await dev.selectConfiguration(1);await dev.claimInterface(0);
+    const eps=dev.configuration.interfaces[0].alternate.endpoints;
+    this.epIn=eps.find(e=>e.direction==="in").endpointNumber;this.epOut=eps.find(e=>e.direction==="out").endpointNumber;
+    this.dev=dev;this.open=true;this.label=dev.productName||"ANT stick";this.loop();}
+  async loop(){while(this.open){try{const r=await this.dev.transferIn(this.epIn,64);
+      if(r.data&&r.data.byteLength)this.feed(new Uint8Array(r.data.buffer,r.data.byteOffset,r.data.byteLength));}
+    catch(e){if(this.open){this.open=false;this.onLost&&this.onLost(e);}}}}
+  async write(id,p){await this.dev.transferOut(this.epOut,frame(id,p));}
+  async close(){this.open=false;try{await this.write(0x4A,[0]);}catch(e){}try{await this.dev.close();}catch(e){}}
+}
+class SimRadio extends Radio{  // simulated room: trainers at 4 Hz, loss grows with distance from where you "stand"
+  async connect(){this.open=true;this.label="Demo";this.devs=layout().map((b,i)=>({id:20001+i,x:b.x,y:b.y,next:null}));this.rssi=true;}
+  async write(id,p){if(id===0x4A)setTimeout(()=>this.feed(frame(0x6F,[0x20])),30);else setTimeout(()=>this.feed(frame(0x40,[0,id,0])),5);
+    if(id===0x5B){clearInterval(this.timer);this.timer=setInterval(()=>this.tick(),50);}}
+  tick(){const t=nowS(),pos=simPos();
+    for(const d of this.devs){if(d.next===null)d.next=t+Math.random()*.25;
+      while(d.next<=t){d.next+=8192/32768;
+        const dist=Math.hypot(d.x-pos.x,(d.y-pos.y)*1.2)/100,body=pos.y>d.y+20?.06:0,wall=d.x>800&&pos.x<300?.08:0;
+        const p=Math.max(.2,Math.min(1,1.01-dist*dist*.009-body-wall));
+        if(Math.random()<p){const rssi=Math.round(-40-dist*5.5-(body+wall)*60+Math.random()*6-3),w=150+Math.round(Math.random()*30);
+          this.feed(frame(0x4E,[0,0x19,0,88,0,0,w&255,w>>8,0x30,0xC0,d.id&255,d.id>>8,0x11,0x05,0x20,rssi&255,0x7F]));}}}}
+  async close(){this.open=false;clearInterval(this.timer);}
+}
+
+// ============================================================== state ====
+let demo=false,radio=null,tab="map";
+const storeKey=()=>demo?"stick-survey-demo":"stick-survey";
+function defaults(){return{rows:[6,7],bikes:{},spots:[],cap:0,seq:1,dur:20};}
+function load(){try{const j=localStorage.getItem(storeKey());if(j)return Object.assign(defaults(),JSON.parse(j));}catch(e){}return defaults();}
+function save(){try{localStorage.setItem(storeKey(),JSON.stringify(S));}catch(e){}}
+let S=load();
+const W=1000,H=600;
+function layout(){const out=[],n=S.rows.length;
+  S.rows.forEach((cnt,ri)=>{const y=n===1?300:190+ri*(300/(n-1)),pre=n===2?(ri?"B":"F"):String.fromCharCode(65+ri),gap=Math.min(135,880/cnt),x0=W/2-gap*(cnt-1)/2;
+    for(let s=0;s<cnt;s++)out.push({name:pre+(s+1),row:ri+1,seat:s+1,x:x0+s*gap,y});});return out;}
+const idsOf=n=>(S.bikes[n]&&S.bikes[n].ids)||[];
+const mapped=()=>layout().filter(b=>idsOf(b.name).length);
+const spotById=id=>S.spots.find(s=>s.id===id);
+const sticks=()=>S.spots.filter(s=>s.kind==="stick");
+const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function colour(p,a=1){if(p==null)return `rgba(190,190,190,${a})`;const t=Math.max(0,Math.min(1,(p-70)/30));return `hsla(${Math.round(t*120)},68%,${a<1?52:68}%,${a})`;}
+const pctTxt=p=>p==null?"–":Math.round(p)+"%";
+function bikeOfId(id){for(const [n,b] of Object.entries(S.bikes))if((b.ids||[]).includes(id))return n;return"";}
+
+// ========================================================== live data ====
+const live=new Map();
+let rec=null,here=null,focus="",selTrainer=null,placing=false;
+function onRx(r){const t=nowS(),k=r.id+":"+r.type;
+  let d=live.get(k);if(!d){d={id:r.id,type:r.type,times:[],rs:[],val:null};live.set(k,d);}
+  d.times.push(t);while(d.times.length&&d.times[0]<t-8)d.times.shift();d.last=t;
+  if(r.rssi!=null){d.rs.push([t,r.rssi]);while(d.rs.length&&d.rs[0][0]<t-8)d.rs.shift();}
+  const v=liveVal(r.type,r.data);if(v)d.val=v;
+  if(rec){let s=rec.stats.get(k);if(!s){s={id:r.id,type:r.type,count:0,rssi:[]};rec.stats.set(k,s);}s.count++;if(r.rssi!=null)s.rssi.push(r.rssi);}}
+function simPos(){if(rec){const s=spotById(rec.spotId);if(s)return s;}return here||{x:W/2,y:60};}
+function liveBike(n){   // last ~8 s at the phone: weakest device on that bike
+  const t=nowS();let p=null,r=null;
+  for(const id of idsOf(n)){const ds=[...live.values()].filter(d=>d.id===id);
+    if(!ds.length||ds.every(d=>t-d.last>8)){p=0;continue;}
+    for(const d of ds){const per=(TYPES[d.type]||[])[1];if(per){const span=Math.min(8,t-(d.first||(d.first=d.times[0]||t)));
+        if(span>=2){const q=Math.min(100,100*d.times.filter(x=>x>t-span).length/(span*32768/per));p=p==null?q:Math.min(p,q);}}
+      if(d.rs.length){const a=avg(d.rs.map(x=>x[1]));r=r==null?a:Math.min(r,a);}}}
+  return{p,r};}
+
+// ============================================================ scoring ====
+function sampleScore(sample,ids){let worst=100,rs=[];
+  for(const id of ids){const e=Object.values(sample.devs).filter(d=>d.id===id);
+    if(!e.length){worst=0;continue;}
+    const ps=e.map(x=>x.pct).filter(v=>v!=null);if(ps.length)worst=Math.min(worst,...ps);
+    const r=e.map(x=>x.rssi).filter(v=>v!=null);if(r.length)rs.push(Math.min(...r));}
+  return{pct:worst,rssi:rs.length?Math.min(...rs):null};}
+function scores(){const out={};
+  for(const sp of S.spots){if(!sp.samples.length)continue;out[sp.id]={};
+    for(const b of mapped()){const v=sp.samples.map(s=>sampleScore(s,idsOf(b.name)));
+      out[sp.id][b.name]={pct:avg(v.map(x=>x.pct)),rssi:avg(v.map(x=>x.rssi).filter(x=>x!=null))};}}
+  return out;}
+function metricAt(sc,spotId,m){const v=sc[spotId];if(!v)return null;const ps=Object.values(v).map(x=>x.pct);if(!ps.length)return null;
+  if(m==="")return avg(ps);if(m==="worst")return Math.min(...ps);return v[m]?v[m].pct:null;}
+function argmax(a,f){let b=a[0];for(const x of a)if(f(x)>f(b))b=x;return b;}
+function matchCap(names,ss,sc,cap,t){const slots=ss.flatMap(s=>Array(cap).fill(s)),owner=Array(slots.length).fill(null);
+  const tryB=(n,seen)=>{for(let j=0;j<slots.length;j++){if(seen.has(j)||sc(slots[j],n)<t)continue;seen.add(j);if(owner[j]===null||tryB(owner[j],seen)){owner[j]=n;return true;}}return false;};
+  for(const n of names)if(!tryB(n,new Set()))return null;const r={};owner.forEach((n,j)=>{if(n!==null)r[n]=slots[j];});return r;}
+function assign(names,ss,sc,cap){
+  if(!ss.length)return null;if(!cap)return Object.fromEntries(names.map(n=>[n,argmax(ss,s=>sc(s,n))]));
+  if(cap*ss.length<names.length)return null;
+  const ts=[...new Set(ss.flatMap(s=>names.map(n=>sc(s,n))))].sort((a,b)=>b-a);let best=null,floor=0;
+  for(const t of ts){best=matchCap(names,ss,sc,cap,t);if(best){floor=t;break;}}
+  let imp=true,g=0;while(imp&&g++<200){imp=false;const ld={};ss.forEach(s=>ld[s]=0);names.forEach(n=>ld[best[n]]++);
+    for(const n of names)for(const s of ss)if(s!==best[n]&&ld[s]<cap&&sc(s,n)>sc(best[n],n)){ld[best[n]]--;ld[s]++;best[n]=s;imp=true;}
+    for(let i=0;i<names.length;i++)for(let j=i+1;j<names.length;j++){const a=names[i],b=names[j],sa=best[a],sb=best[b];
+      if(sa!==sb&&sc(sb,a)>=floor&&sc(sa,b)>=floor&&sc(sb,a)+sc(sa,b)>sc(sa,a)+sc(sb,b)+1e-9){best[a]=sb;best[b]=sa;imp=true;}}}
+  return best;}
+
+// ================================================================ map ====
+const COLS=["#1f5fbf","#d9822b","#3d8f4f","#8e5bb0","#c0392b","#2a9d9d","#b8a12a","#7a5a43"];
+function heatGrid(sc,m){const pts=S.spots.filter(s=>sc[s.id]).map(s=>({x:s.x,y:s.y,v:metricAt(sc,s.id,m)})).filter(p=>p.v!=null);
+  if(pts.length<3)return{cells:[],best:null,pts};const st=25,cells=[];let best=null;
+  for(let x=8;x<W-8;x+=st)for(let y=8;y<H-8;y+=st){const cx=x+st/2,cy=y+st/2;let sw=0,sv=0,near=1e9;
+    for(const p of pts){const d=Math.hypot(p.x-cx,p.y-cy);near=Math.min(near,d);const w=1/Math.max(400,d*d);sw+=w;sv+=w*p.v;}
+    const v=sv/sw,a=Math.max(.12,Math.min(.5,.5-(near-110)/400));cells.push({x,y,v,a});
+    if(near<140&&(!best||v>best.v))best={x:cx,y:cy,v};}
+  return{cells,best,pts};}
+function mapSVG(o={}){let h=`<svg class="map" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  h+=`<rect x="8" y="8" width="${W-16}" height="${H-16}" rx="14" fill="none" stroke="#c9c6be" stroke-width="3"/>`;
+  h+=`<rect x="${W/2-140}" y="8" width="280" height="14" fill="#c9c6be"/><text x="${W/2}" y="46" text-anchor="middle" font-size="18" fill="#9b9890" letter-spacing="3">FRONT</text>`;
+  if(o.heat)for(const c of o.heat.cells)h+=`<rect x="${c.x}" y="${c.y}" width="25" height="25" fill="${colour(c.v,c.a)}"/>`;
+  if(o.lines)for(const l of o.lines)h+=`<line x1="${l.x1}" y1="${l.y1}" x2="${l.x2}" y2="${l.y2}" stroke="${l.c}" stroke-width="6" stroke-linecap="round" opacity=".75"/>`;
+  for(const b of layout()){const f=o.bikeFill?o.bikeFill(b):"rgba(255,255,255,.92)",sub=o.bikeSub?o.bikeSub(b):"",on=o.selBike===b.name;
+    h+=`<g data-bike="${b.name}"><rect x="${b.x-50}" y="${b.y-38}" width="100" height="76" rx="11" fill="${f}" stroke="${on?"#000":"#8d8a82"}" stroke-width="${on?5:2}"/>`+
+      `<text x="${b.x}" y="${b.y-(sub?5:-9)}" text-anchor="middle" font-size="27" font-weight="700" fill="#1d1d1b">${b.name}</text>`+
+      (sub?`<text x="${b.x}" y="${b.y+26}" text-anchor="middle" font-size="21" fill="#222">${sub}</text>`:"")+`</g>`;}
+  for(const s of S.spots){if(o.only&&o.only!==s.kind)continue;const on=o.selSpot===s.id,fill=o.spotFill?o.spotFill(s):(s.kind==="stick"?"var(--stick)":"var(--pt)");
+    if(s.kind==="stick")h+=`<rect x="${s.x-18}" y="${s.y-18}" width="36" height="36" transform="rotate(45 ${s.x} ${s.y})" fill="${fill}" stroke="${on?"#000":"#fff"}" stroke-width="${on?6:3}"/>`;
+    else h+=`<circle cx="${s.x}" cy="${s.y}" r="${on?16:12}" fill="${fill}" stroke="${on?"#000":"#fff"}" stroke-width="${on?5:3}"/>`;
+    if(s.kind==="stick"||on)h+=`<text x="${s.x}" y="${s.y-28}" text-anchor="middle" font-size="24" font-weight="700" fill="#333" paint-order="stroke" stroke="#fbfaf7" stroke-width="7">${esc(s.name)}</text>`;}
+  if(o.best)h+=`<g><circle cx="${o.best.x}" cy="${o.best.y}" r="24" fill="none" stroke="#000" stroke-width="4" stroke-dasharray="7 6"/><text x="${o.best.x}" y="${o.best.y+48}" text-anchor="middle" font-size="24" font-weight="700" fill="#000" paint-order="stroke" stroke="#fbfaf7" stroke-width="7">best ≈${Math.round(o.best.v)}%</text></g>`;
+  if(o.here)h+=`<g><circle cx="${o.here.x}" cy="${o.here.y}" r="13" fill="#000"/><circle cx="${o.here.x}" cy="${o.here.y}" r="25" fill="none" stroke="#000" stroke-width="3" opacity=".5"/><text x="${o.here.x}" y="${o.here.y+50}" text-anchor="middle" font-size="24" font-weight="700" paint-order="stroke" stroke="#fbfaf7" stroke-width="7">you</text></g>`;
+  return h+"</svg>";}
+function svgPoint(svg,ev){const pt=svg.createSVGPoint();pt.x=ev.clientX;pt.y=ev.clientY;const p=pt.matrixTransform(svg.getScreenCTM().inverse());return{x:Math.round(p.x),y:Math.round(p.y)};}
+function nearest(list,p,r){let best=null,bd=r;for(const s of list){const d=Math.hypot(s.x-p.x,s.y-p.y);if(d<bd){bd=d;best=s;}}return best;}
+function bikeAt(p){return layout().find(b=>Math.abs(b.x-p.x)<=50&&Math.abs(b.y-p.y)<=38);}
+
+// ================================================================= UI ====
+const $=s=>document.querySelector(s);
+function message(html,err){$("#msg").innerHTML=html?`<div class="note ${err?"err":""}">${html}</div>`:"";}
+function setStatus(){const p=$("#status");
+  if(radio&&radio.open){p.textContent=demo?"Demo":(radio.label+(radio.rssi?"":" · no dBm"));p.className="pill "+(demo?"demo":"on");$("#btnConnect").textContent="Disconnect";}
+  else{p.textContent="No stick";p.className="pill";$("#btnConnect").textContent="Connect";}}
+function show(t){tab=t;document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.tab===t));
+  for(const x of["map","trainers","setup"])$("#tab-"+x).classList.toggle("hidden",x!==t);render();}
+const focusLabel=m=>m===""?"Average trainer":m==="worst"?"Weakest trainer":m;
+
+// -------------------------------------------------------- heat map tab ----
+function renderMap(){const sc=scores(),heat=heatGrid(sc,focus),pts=S.spots.filter(s=>s.samples.length);
+  const opts=[["","Average"],["worst","Weakest"],...mapped().map(b=>[b.name,b.name])];
+  $("#tab-map").innerHTML=`
+  ${!mapped().length?`<div class="note">Pair the trainers to bikes in <b>Setup</b> first, so the map knows whose signal is whose.</div>`:""}
+  <div class="card">
+    <div class="chips" id="focus">${opts.map(([v,l])=>`<button data-f="${v}" class="${v===focus?"on":""}">${l}</button>`).join("")}</div>
+    <div id="mapBox" style="margin-top:8px">${mapSVG({heat,best:heat.best,here,
+      spotFill:s=>s.samples.length?colour(metricAt(sc,s.id,focus)):(s.kind==="stick"?"var(--stick)":"#bbb"),
+      bikeFill:b=>focus===b.name?"#ffe9a8":"rgba(255,255,255,.92)"})}</div>
+    <p class="mute" style="margin:8px 0 0"><span class="swatch" style="background:${colour(98)}"></span>95%+ solid <span class="swatch" style="background:${colour(90)}"></span>85–95 marginal <span class="swatch" style="background:${colour(72)}"></span>dropouts</p>
+    <p class="mute" style="margin:4px 0 0">${pts.length<3?`Tap where you're standing, hold the stick up at mounting height, and record. ${3-pts.length} more spot${3-pts.length===1?"":"s"} and the heat map appears.`:
+      `Shading = how well a stick at that point would hear the <b>${esc(focusLabel(focus).toLowerCase())}</b>. Faded areas are far from any measurement — go measure there. The dashed circle is the best measured-area spot.`}</p>
+  </div>
+  <div class="card"><h2>Live at the phone</h2><div id="liveBox"></div></div>
+  <div class="card"><details><summary>Recorded spots (${pts.length})</summary>
+    <table>${S.spots.filter(s=>s.samples.length).map(s=>`<tr><td><b>${esc(s.name)}</b>${s.kind==="stick"?" ◆":""}</td><td class="mute">${s.samples.length}×</td><td class="n" style="background:${colour(metricAt(sc,s.id,focus))}">${pctTxt(metricAt(sc,s.id,focus))}</td><td class="n"><button class="b sm" data-clr="${s.id}">Clear</button></td></tr>`).join("")||`<tr><td class="mute">None yet.</td></tr>`}</table></details></div>`;
+  document.querySelectorAll("#focus button").forEach(b=>b.onclick=()=>{focus=b.dataset.f;render();});
+  const svg=$("#mapBox svg");svg.onclick=ev=>{if(rec)return;const p=svgPoint(svg,ev);
+    const s=nearest(S.spots,p,40);here=s?{x:s.x,y:s.y,spot:s.id}:{x:p.x,y:p.y};render();};
+  document.querySelectorAll("[data-clr]").forEach(b=>b.onclick=()=>{const s=spotById(b.dataset.clr);
+    if(!confirm(`Clear the readings at ${s.name}?`))return;s.samples=[];if(s.kind!=="stick")S.spots=S.spots.filter(x=>x!==s);save();render();});
+  renderLive();}
+function renderLive(){const el=$("#liveBox");if(!el)return;
+  if(!radio||!radio.open){el.innerHTML=`<p class="mute">Connect the stick to see what the phone hears right now.</p>`;return;}
+  const rows=mapped().map(b=>({n:b.name,...liveBike(b.name)})).sort((a,b)=>(a.p??101)-(b.p??101));
+  if(!rows.length){el.innerHTML=`<p class="mute">Nothing paired yet.</p>`;return;}
+  el.innerHTML=`<p class="mute" style="margin-top:0">Last few seconds, weakest first. Move the phone and watch it change.</p><table>`+
+    rows.map(r=>`<tr><td><b>${r.n}</b></td><td style="width:55%"><div class="bar"><div style="width:${r.p??0}%;background:${colour(r.p)}"></div></div></td><td class="n">${pctTxt(r.p)}</td><td class="n mute">${r.r==null?"":Math.round(r.r)+" dBm"}</td></tr>`).join("")+`</table>`;}
+
+// --------------------------------------------------------- record dock ----
+function renderDock(){const d=$("#dock"),inn=$("#dockIn");
+  const show=tab==="map"&&(here||rec);d.classList.toggle("hidden",!show);if(!show)return;
+  if(rec){const span=nowS()-rec.start,sp=spotById(rec.spotId);
+    inn.innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:6px"><b>Recording at ${esc(sp?sp.name:"")}</b><span class="mute">${Math.floor(span)} / ${rec.secs} s · hold still</span></div>
+      <div class="bar" style="margin-bottom:8px"><div style="width:${Math.min(100,100*span/rec.secs)}%"></div></div><button class="b" id="stopRec" style="width:100%">Stop early</button>`;
+    $("#stopRec").onclick=()=>finishRec(true);return;}
+  const sp=here.spot&&spotById(here.spot),ok=radio&&radio.open;
+  inn.innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:8px"><b>${sp?esc(sp.name)+(sp.kind==="stick"?" ◆ stick":"")+` · ${sp.samples.length} reading${sp.samples.length===1?"":"s"}`:"New spot"}</b>
+    <button class="b sm" id="clearHere">✕</button></div>
+    <div class="row"><select id="dur">${[10,20,30,60].map(s=>`<option value="${s}" ${s===S.dur?"selected":""}>${s} s</option>`).join("")}</select>
+    <button class="b p" id="recBtn" style="flex:1" ${ok?"":"disabled"}>${ok?(sp&&sp.samples.length?"Record again":"Record here"):"Connect stick to record"}</button></div>`;
+  $("#clearHere").onclick=()=>{here=null;render();};
+  $("#dur").onchange=e=>{S.dur=+e.target.value;save();};
+  $("#recBtn").onclick=()=>{let s=sp;if(!s){s={id:"p"+(S.seq++),kind:"point",name:"spot "+(S.spots.filter(x=>x.kind!=="stick").length+1),x:here.x,y:here.y,samples:[]};S.spots.push(s);here.spot=s.id;save();}
+    startRec(s.id,S.dur);};}
+let wake=null;
+async function startRec(spotId,secs){if(rec||!radio||!radio.open)return;rec={spotId,secs,start:nowS(),stats:new Map()};
+  try{wake=await navigator.wakeLock.request("screen");}catch(e){}render();}
+function finishRec(early){if(!rec)return;const end=nowS(),sp=spotById(rec.spotId),span=end-rec.start;
+  if(sp&&span>=8){const devs={};
+    for(const [k,s] of rec.stats){const per=(TYPES[s.type]||[])[1],r=s.rssi.slice().sort((a,b)=>a-b);
+      const pct=per?Math.min(100,100*s.count/(span*32768/per)):null;
+      devs[k]={id:s.id,type:s.type,count:s.count,secs:+span.toFixed(1),pct:pct==null?null:+pct.toFixed(1),rssi:r.length?+avg(r).toFixed(1):null,rssiLow:r.length?r[Math.floor(r.length/10)]:null,rssiMin:r.length?r[0]:null};}
+    sp.samples.push({at:new Date().toISOString().slice(0,19),secs:Math.round(span),devs});save();}
+  else{if(early)message("Stopped before 8 seconds — nothing saved.");if(sp&&!sp.samples.length&&sp.kind!=="stick"){S.spots=S.spots.filter(x=>x!==sp);here&&(here.spot=null);save();}}
+  rec=null;try{wake&&wake.release();}catch(e){}wake=null;render();}
+
+// ---------------------------------------------------------- trainers tab ----
+function renderTrainers(){const sc=scores(),names=mapped().map(b=>b.name),st=sticks().filter(s=>sc[s.id]);
+  const v=(s,n)=>(sc[s]&&sc[s][n]&&sc[s][n].pct)||0;
+  if(!names.length){$("#tab-trainers").innerHTML=`<div class="card"><p class="mute">Pair the trainers in Setup first.</p></div>`;return;}
+  if(!st.length){$("#tab-trainers").innerHTML=`<div class="card"><h2>Best stick for each trainer</h2><p class="mute">Place your sticks (◆) in Setup, then on the Heat map tab tap each stick, hold the phone where that stick is mounted, and record. Each stick's reading tells you how well it hears every trainer.</p>
+    ${sticks().length?`<p>Sticks still to record: <b>${sticks().map(s=>esc(s.name)).join(", ")}</b></p>`:""}</div>`;return;}
+  const cap=+S.cap||0,ids=st.map(s=>s.id),a=assign(names,ids,v,cap),col={};st.forEach((s,i)=>col[s.id]=COLS[i%COLS.length]);
+  const lb=Object.fromEntries(layout().map(b=>[b.name,b]));
+  const missing=sticks().filter(s=>!sc[s.id]);
+  let h="";
+  if(selTrainer&&names.includes(selTrainer)){const n=selTrainer,rk=ids.slice().sort((x,y)=>v(y,n)-v(x,n)),heat=heatGrid(sc,n);
+    const pick=a?a[n]:rk[0],bestPt=S.spots.filter(s=>sc[s.id]).sort((x,y)=>v(y.id,n)-v(x.id,n))[0];
+    h+=`<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0;font-size:24px">${n}</h2><button class="b sm" id="closeT">All trainers</button></div>
+      <p style="margin:6px 0 2px">Best stick</p><div class="row" style="align-items:baseline"><span class="big">${esc(spotById(rk[0]).name)}</span><span class="big" style="background:${colour(v(rk[0],n))};padding:0 8px;border-radius:8px">${Math.round(v(rk[0],n))}%</span></div>
+      ${pick!==rk[0]?`<p class="mute">With your ${cap}-per-stick limit it's paired to <b>${esc(spotById(pick).name)}</b> (${Math.round(v(pick,n))}%).</p>`:""}
+      ${mapSVG({heat,best:heat.best,selBike:n,lines:[{x1:lb[n].x,y1:lb[n].y,x2:spotById(pick).x,y2:spotById(pick).y,c:col[pick]}],
+        spotFill:s=>sc[s.id]?colour(v(s.id,n)):"#bbb",bikeFill:b=>b.name===n?"#ffe9a8":"rgba(255,255,255,.92)"})}
+      <table style="margin-top:8px"><tr><th>Stick</th><th class="n">Received</th><th class="n">Signal</th></tr>${rk.map(s=>`<tr><td><span class="swatch" style="background:${col[s]}"></span>${esc(spotById(s).name)}${s===pick?" ✓":""}</td><td class="n" style="background:${colour(v(s,n))}">${Math.round(v(s,n))}%</td><td class="n">${sc[s][n].rssi==null?"–":Math.round(sc[s][n].rssi)+" dBm"}</td></tr>`).join("")}</table>
+      ${bestPt&&bestPt.kind!=="stick"&&v(bestPt.id,n)>v(rk[0],n)+2?`<p class="mute">Best spot you've measured for ${n} is <b>${esc(bestPt.name)}</b> at ${Math.round(v(bestPt.id,n))}% — a stick there would beat today's best by ${Math.round(v(bestPt.id,n)-v(rk[0],n))} points.</p>`:""}</div>`;}
+  if(a){const worst=argmax(names,n=>-v(a[n],n)),load={};names.forEach(n=>load[a[n]]=(load[a[n]]||0)+1);
+    h+=`<div class="card"${selTrainer?` style="display:none"`:""}><h2>Best stick for each trainer</h2>
+      <p class="mute" style="margin-top:0">Tap a trainer for details.${missing.length?` Not recorded yet: ${missing.map(s=>esc(s.name)).join(", ")}.`:""}</p>
+      <div id="tMap">${mapSVG({only:"stick",spotFill:s=>col[s.id]||"#bbb",lines:names.map(n=>({x1:lb[n].x,y1:lb[n].y,x2:spotById(a[n]).x,y2:spotById(a[n]).y,c:col[a[n]]})),
+        bikeFill:b=>a[b.name]?colour(v(a[b.name],b.name)):"#eee",bikeSub:b=>a[b.name]?Math.round(v(a[b.name],b.name))+"%":""})}</div>
+      <p>Weakest: <b>${worst}</b> at <b>${Math.round(v(a[worst],worst))}%</b>.</p>
+      <table><tr><th>Trainer</th><th>Stick</th><th class="n">%</th><th>Runner-up</th></tr>${names.map(n=>{const rk=ids.slice().sort((x,y)=>v(y,n)-v(x,n)),bk=rk.find(x=>x!==a[n]);
+        return `<tr data-t="${n}" style="cursor:pointer"><td><b>${n}</b></td><td><span class="swatch" style="background:${col[a[n]]}"></span>${esc(spotById(a[n]).name)}</td><td class="n" style="background:${colour(v(a[n],n))}">${Math.round(v(a[n],n))}</td><td class="mute">${bk?esc(spotById(bk).name)+" "+Math.round(v(bk,n))+"%":"–"}</td></tr>`;}).join("")}</table>
+      <details style="margin-top:10px"><summary>Limit trainers per stick</summary><p class="mute">If your studio software can only run so many trainers per stick, set the limit; the weakest trainer is protected first.</p>
+        <select id="cap">${[0,1,2,3,4,5,6,8].map(c=>`<option value="${c}" ${c===cap?"selected":""}>${c||"No limit"}</option>`).join("")}</select>
+        <p class="mute">${st.map(s=>`${esc(s.name)}: ${load[s.id]||0}`).join(" · ")}</p></details></div>`;}
+  else h+=`<div class="note err">${names.length} trainers won't fit on ${st.length} sticks at ${cap} per stick. <button class="b sm" id="noCap">Remove limit</button></div>`;
+  $("#tab-trainers").innerHTML=h;
+  const svg=$("#tMap svg");if(svg)svg.onclick=ev=>{const b=bikeAt(svgPoint(svg,ev));if(b&&names.includes(b.name)){selTrainer=b.name;render();window.scrollTo(0,0);}};
+  document.querySelectorAll("[data-t]").forEach(r=>r.onclick=()=>{selTrainer=r.dataset.t;render();window.scrollTo(0,0);});
+  const c=$("#closeT");if(c)c.onclick=()=>{selTrainer=null;render();};
+  const cp=$("#cap");if(cp)cp.onchange=()=>{S.cap=+cp.value;save();render();};
+  const nc=$("#noCap");if(nc)nc.onclick=()=>{S.cap=0;save();render();};}
+
+// ------------------------------------------------------------ setup tab ----
+function renderSetup(){
+  $("#tab-setup").innerHTML=`
+  <div class="card"><h2>1 · Room</h2>
+    <div class="row"><label>Trainers per row, front first&nbsp;<input id="rows" value="${S.rows.join(", ")}" size="7"></label><button class="b sm" id="saveRows">Update</button></div>
+    <p class="mute">Front row is F1, F2… left to right facing the front; back row is B1, B2…</p></div>
+  <div class="card"><h2>2 · Your sticks</h2>
+    <p class="mute" style="margin-top:0">Tap <b>Place sticks</b>, then tap the map where each stick is mounted. Tap one again to remove it.</p>
+    <button class="b ${placing?"p":""}" id="placeBtn" style="margin-bottom:8px">${placing?"Done placing":"Place sticks"}</button>
+    <div id="setupMap">${mapSVG({only:"stick",bikeFill:b=>idsOf(b.name).length?"#e3f1e6":"rgba(255,255,255,.92)",bikeSub:b=>idsOf(b.name).length?"✓":""})}</div>
+    <table style="margin-top:6px">${sticks().map(s=>`<tr><td><input data-rename="${s.id}" value="${esc(s.name)}" size="12"></td><td class="mute">${s.samples.length} reading(s)</td></tr>`).join("")}</table></div>
+  <div class="card"><h2>3 · Pair trainers</h2>
+    <p class="mute" style="margin-top:0">Connect the stick and power up the trainers. Spin one bike at a time — its row shows watts — and pick its spot.</p>
+    <div id="devList"></div></div>
+  <div class="card"><h2>Data</h2>
+    <div class="row"><button class="b" id="expCsv">Export CSV</button><button class="b" id="expJson">Back up</button>
+      <label class="b" style="display:inline-flex;align-items:center">Restore<input type="file" id="impJson" accept=".json,application/json" hidden></label></div>
+    <div class="row" style="margin-top:8px"><button class="b" id="demoBtn">${demo?"Leave demo":"Try the demo"}</button><button class="b r" id="wipe">Erase ${demo?"demo ":""}data</button></div>
+    <p class="mute">Everything is saved on this phone${demo?"; the demo keeps its own separate data":""}. Back up before clearing your browser.</p></div>`;
+  $("#saveRows").onclick=()=>{const r=$("#rows").value.split(/[ ,]+/).map(Number).filter(n=>n>0&&n<40);if(r.length){S.rows=r;save();render();}};
+  $("#placeBtn").onclick=()=>{placing=!placing;render();};
+  const svg=$("#setupMap svg");svg.onclick=ev=>{if(!placing)return;const p=svgPoint(svg,ev),hit=nearest(sticks(),p,35);
+    if(hit){if(hit.samples.length&&!confirm(`Remove ${hit.name} and its readings?`))return;S.spots=S.spots.filter(x=>x!==hit);}
+    else{let n=1;while(sticks().some(s=>s.name==="stick "+n))n++;S.spots.push({id:"s"+(S.seq++),kind:"stick",name:"stick "+n,x:p.x,y:p.y,samples:[]});}
+    save();render();};
+  document.querySelectorAll("[data-rename]").forEach(i=>i.onchange=()=>{const s=spotById(i.dataset.rename);s.name=i.value.trim()||s.name;save();});
+  $("#expCsv").onclick=exportCsv;$("#expJson").onclick=()=>download("stick-survey-backup.json",JSON.stringify(S));
+  $("#impJson").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!Array.isArray(d.spots))throw 0;S=Object.assign(defaults(),d);save();render();message("Restored.");}catch(err){message("That file isn't a Stick Survey backup.",true);}});};
+  $("#demoBtn").onclick=toggleDemo;
+  $("#wipe").onclick=()=>{if(confirm("Erase trainers, sticks and all readings?")){S=defaults();save();here=null;render();}};
+  renderDevices();}
+function renderDevices(){const el=$("#devList");if(!el)return;const t=nowS();
+  if(!radio||!radio.open){el.innerHTML=`<p class="mute">Not connected.</p>`;return;}
+  if(el.querySelector("select:focus"))return;
+  const rows=[...live.values()].filter(d=>t-d.last<15).sort((a,b)=>(bikeOfId(a.id)||"~").localeCompare(bikeOfId(b.id)||"~")||a.id-b.id);
+  if(!rows.length){el.innerHTML=`<p class="mute">Listening… power up the trainers.</p>`;return;}
+  const opts=layout().map(b=>b.name);
+  el.innerHTML=`<table><tr><th>ID</th><th>Type</th><th class="n">Live</th><th>Bike</th></tr>`+rows.map(d=>`<tr><td>${d.id}</td><td>${(TYPES[d.type]||["Type "+d.type])[0]}</td><td class="n">${d.val||"–"}</td>
+    <td><select data-dev="${d.id}"><option value="">–</option>${opts.map(o=>`<option ${bikeOfId(d.id)===o?"selected":""}>${o}</option>`).join("")}</select></td></tr>`).join("")+`</table>`;
+  el.querySelectorAll("select").forEach(s=>s.onchange=()=>{const id=+s.dataset.dev;
+    for(const b of Object.values(S.bikes))b.ids=(b.ids||[]).filter(x=>x!==id);
+    if(s.value){S.bikes[s.value]=S.bikes[s.value]||{ids:[]};S.bikes[s.value].ids.push(id);}save();});}
+
+function render(){setStatus();if(tab==="map")renderMap();else if(tab==="trainers")renderTrainers();else renderSetup();renderDock();}
+
+// ============================================================= export ====
+function download(name,text){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"text/plain"}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+const csvRow=a=>a.map(x=>x==null?"":/[",\n]/.test(String(x))?`"${String(x).replace(/"/g,'""')}"`:x).join(",");
+function exportCsv(){const rows=[["run_time","spot","spot_kind","map_x","map_y","bike","device_id","device_type","type_name","messages","seconds","received_pct","rssi_avg","rssi_p10","rssi_min"]];
+  for(const sp of S.spots)for(const s of sp.samples)for(const d of Object.values(s.devs))
+    rows.push([s.at,sp.name,sp.kind==="stick"?"stick":"spot",sp.x,sp.y,bikeOfId(d.id),d.id,d.type,(TYPES[d.type]||["Type "+d.type])[0],d.count,d.secs,d.pct,d.rssi,d.rssiLow,d.rssiMin]);
+  download("stick-survey.csv",rows.map(csvRow).join("\n"));}
+
+// ============================================================ connect ====
+async function connect(){
+  if(radio&&radio.open){if(rec)finishRec(true);await radio.close();radio=null;live.clear();render();return;}
+  if(!demo&&!navigator.usb){message("This browser can't reach USB. Use Chrome on Android with an OTG adapter, opened from the https address — or tap <b>Try the demo</b> in Setup.",true);return;}
+  radio=demo?new SimRadio():new UsbRadio();radio.onRx=onRx;
+  radio.onLost=()=>{message("Lost the stick — check the OTG adapter and tap Connect.",true);if(rec)finishRec(true);radio=null;render();};
+  try{await radio.connect();await radio.startScan();message("");}
+  catch(e){const s=String(e&&e.message||e);radio=null;
+    if(/No device selected/i.test(s))message("");
+    else if(/SecurityError|permissions policy|disallowed/i.test(s))message("USB is blocked here. Open the page directly in Chrome (not inside another app).",true);
+    else if(/claim|Access denied|in use/i.test(s))message("The stick is busy. Close other ANT apps (ANT Radio Service, Zwift…), unplug it, plug it back in, and tap Connect.",true);
+    else message("Couldn't start the stick: "+esc(s),true);}
+  render();}
+async function toggleDemo(){if(radio&&radio.open)await connect();demo=!demo;S=load();here=null;selTrainer=null;live.clear();
+  if(demo&&!S.spots.length){S.spots=[[150,95],[500,95],[850,95],[180,560],[820,560]].map(([x,y],i)=>({id:"s"+(S.seq++),kind:"stick",name:"stick "+(i+1),x,y,samples:[]}));
+    layout().forEach((b,i)=>S.bikes[b.name]={ids:[20001+i]});save();}
+  if(demo){await connect();message("Demo: a pretend stick in a pretend room. Tap spots on the heat map and record — readings change with where you tap.");show("map");}
+  else{message("");render();}}
+
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>show(b.dataset.tab));
+$("#btnConnect").onclick=connect;
+if(navigator.usb)navigator.usb.addEventListener("disconnect",()=>{if(radio&&!demo&&radio.open){radio.open=false;radio.onLost&&radio.onLost();}});
+setInterval(()=>{if(rec){if(nowS()-rec.start>=rec.secs)finishRec();else renderDock();}
+  if(tab==="map")renderLive();if(tab==="setup")renderDevices();},1000);
+if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
+
+// self-test for headless checks: #selftest
+if(location.hash.startsWith("#selftest"))(async()=>{TS=10;await toggleDemo();S.dur=10;
+  const pts=[...sticks().map(s=>[s.x,s.y]),[500,330],[150,330],[850,330],[330,560],[670,560],[330,95],[680,95]];
+  for(const [x,y] of pts){const s=nearest(S.spots,{x,y},40);here=s?{x:s.x,y:s.y,spot:s.id}:{x,y};render();const rb=$("#recBtn");document.title="pt "+x+","+y+" btn="+(rb?rb.disabled:"none")+" rec="+!!rec;rb&&rb.click();while(rec)await sleep(200);await sleep(100);}
+  here={x:640,y:330};render();
+  if(location.hash==="#selftest-trainer"){selTrainer="B7";show("trainers");}else if(location.hash==="#selftest-trainers")show("trainers");
+  document.title="DONE";})();
+render();
+}
+</script>
+</body>
+</html>
