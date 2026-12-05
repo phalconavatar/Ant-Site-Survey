@@ -8,7 +8,7 @@ A phone web app for the training center. Plug an ANT+ stick into an Android phon
 The stick only listens, so you can survey **during a class** without disturbing anything. It's the most realistic time to do it anyway: real riders and real interference.
 
 ## Files
-`index.html` (the app), `manifest.json`, `sw.js`, `icon.svg` (these three let you install it to the home screen and open it offline).
+`index.html` (the app), `manifest.json`, `sw.js`, `app-icon.svg` (these three let you install it to the home screen and open it offline).
 
 ## Put it online (once, about 5 minutes)
 Phones only allow USB access from an **https** page, so the files have to be hosted. GitHub Pages is free and the simplest option:
